@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MMA Trainer - AI Prototype</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/posenet"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1a1a1a;
+            color: white;
+            text-align: center;
+            margin: 0;
+            padding: 20px;
+        }
+        h1 { margin-bottom: 10px; color: #ff4d4d; }
+        #video-container {
+            position: relative;
+            width: 640px;
+            height: 480px;
+            margin: 0 auto;
+            border: 5px solid #333;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #000;
+        }
+        video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            transform: scaleX(-1); /* מראה */
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            transform: scaleX(-1); /* מראה */
+        }
+        #feedback-panel {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #333;
+            border-radius: 8px;
+            width: 600px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        #status { font-size: 1.2em; color: #00ff00; }
+        #log { font-size: 1.5em; font-weight: bold; margin-top: 10px; }
+        .instruction { color: #aaa; font-size: 0.9em; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+    <h1>MMA AI Trainer (Beta)</h1>
+    <p class="instruction">עמוד מול המצלמה כך שרואים את פלג הגוף העליון שלך. תן אגרופים לאוויר!</p>
+    
+    <div id="status">טוען מודל AI... אנא המתן</div>
+
+    <div id="video-container">
+        <video id="video" width="640" height="480" autoplay playsinline></video>
+        <canvas id="output" width="640" height="480"></canvas>
+    </div>
+
+    <div id="feedback-panel">
+        <div>מונה אגרופים: <span id="punch-count">0</span></div>
+        <div id="log">מוכן לפעולה...</div>
+    </div>
+
+    <script>
+        let net;
+        let video;
+        let punchCount = 0;
+        let isPunching = false;
+
+        async function setupCamera() {
+            video = document.getElementById('video');
+            const stream = await navigator.mediaDevices.getUserMedia({
+                'audio': false,
+                'video': { width: 640, height: 480 }
+            });
+            video.srcObject = stream;
+            return new Promise((resolve) => {
+                video.onloadedmetadata = () => {
+                    resolve(video);
+                };
+            });
+        }
+
+        async function loadPosenet() {
+            net = await posenet.load();
+            document.getElementById('status').innerText = "המערכת מוכנה! התחל להתאמן";
+            detectPose();
+        }
+
+        // פונקציה לזיהוי אגרוף פשוט (לוגיקה בסיסית)
+        function analyzeMovement(keypoints) {
+            // מציאת קואורדינטות של ידיים וכתפיים
+            const leftWrist = keypoints.find(k => k.part === 'leftWrist');
+            const rightWrist = keypoints.find(k => k.part === 'rightWrist');
+            const leftShoulder = keypoints.find(k => k.part === 'leftShoulder');
+            const rightShoulder = keypoints.find(k => k.part === 'rightShoulder');
+
+            // סף ביטחון - רק אם המצלמה בטוחה שהיא רואה את האיברים
+            const minConfidence = 0.5;
+
+            if (leftWrist.score > minConfidence && leftShoulder.score > minConfidence) {
+                // בדיקה אם היד מורמת ורחוקה מהכתף (הושטת יד)
+                // זהו זיהוי בסיסי מאוד המבוסס על מיקום בציר Y ו-X
+                
+                // בדיקת אגרוף שמאל (במראה זה הפוך)
+                if (leftWrist.position.y < leftShoulder.position.y + 50 && leftWrist.position.y > leftShoulder.position.y - 100) {
+                     // אם היד רחוקה מהכתף בציר הרוחב
+                    if (Math.abs(leftWrist.position.x - leftShoulder.position.x) > 150) {
+                        if (!isPunching) {
+                            registerPunch("אגרוף יד שמאל!");
+                        }
+                    }
+                }
+            }
+
+            if (rightWrist.score > minConfidence && rightShoulder.score > minConfidence) {
+                // בדיקת אגרוף ימין
+                 if (rightWrist.position.y < rightShoulder.position.y + 50 && rightWrist.position.y > rightShoulder.position.y - 100) {
+                    if (Math.abs(rightWrist.position.x - rightShoulder.position.x) > 150) {
+                        if (!isPunching) {
+                            registerPunch("אגרוף יד ימין!");
+                        }
+                    }
+                }
+            }
+            
+            // איפוס מצב אגרוף אם הידיים קרובות לגוף
+            if (rightWrist.score > minConfidence && leftWrist.score > minConfidence) {
+                 if (Math.abs(rightWrist.position.x - rightShoulder.position.x) < 100 && 
+                     Math.abs(leftWrist.position.x - leftShoulder.position.x) < 100) {
+                     isPunching = false;
+                 }
+            }
+        }
+
+        function registerPunch(text) {
+            isPunching = true;
+            punchCount++;
+            document.getElementById('punch-count').innerText = punchCount;
+            document.getElementById('log').innerText = text;
+            
+            // איפוס טקסט אחרי שניה
+            setTimeout(() => {
+                if(document.getElementById('log').innerText === text) {
+                     document.getElementById('log').innerText = "שמור על גארד גבוה!";
+                }
+            }, 1000);
+        }
+
+        async function detectPose() {
+            const canvas = document.getElementById('output');
+            const ctx = canvas.getContext('2d');
+
+            async function poseDetectionFrame() {
+                const pose = await net.estimateSinglePose(video, {
+                    flipHorizontal: true
+                });
+
+                ctx.clearRect(0, 0, 640, 480);
+                
+                // ציור השלד (לא חובה, אבל עוזר לראות שהמחשב מזהה)
+                drawSkeleton(pose.keypoints, 0.5, ctx);
+
+                // ניתוח התנועה
+                analyzeMovement(pose.keypoints);
+
+                requestAnimationFrame(poseDetectionFrame);
+            }
+            poseDetectionFrame();
+        }
+
+        // פונקציית עזר לציור נקודות הגוף
+        function drawSkeleton(keypoints, minConfidence, ctx) {
+            keypoints.forEach(keypoint => {
+                if (keypoint.score >= minConfidence) {
+                    const { y, x } = keypoint.position;
+                    ctx.beginPath();
+                    ctx.arc(x, y, 5, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#00ff00';
+                    ctx.fill();
+                }
+            });
+        }
+
+        async function main() {
+            await setupCamera();
+            video.play();
+            loadPosenet();
+        }
+
+        main();
+    </script>
+</body>
+</html>
